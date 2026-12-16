@@ -1,0 +1,23 @@
+{
+  "name": "tetrui",
+  "version": "0.0.1",
+  "private": true,
+  "description": "TetrUI — Тетрис в терминале: TUI, классический и бесконечный режимы, три уровня сложности, 8-битная музыка и звуки, P2P-мультиплеер по локальной сети.",
+  "main": "src/main.js",
+  "license": "MIT",
+  "scripts": {
+    "start": "node src/main.js",
+    "generate-audio": "node tools/generate-audio.js",
+    "make-icon": "node tools/make-icon.js",
+    "build:exe": "node tools/build-exe.js",
+    "test": "node --test tests"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "postject": "^1.0.0-alpha.6",
+    "rcedit": "^5.0.2"
+  }
+}
