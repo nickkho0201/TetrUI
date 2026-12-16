@@ -25,6 +25,18 @@ function Remove-Shortcut {
   }
 }
 
+function Get-Sha256Hex([string]$FilePath) {
+  $sha = [System.Security.Cryptography.SHA256]::Create()
+  $stream = [System.IO.File]::OpenRead($FilePath)
+  try {
+    $bytes = $sha.ComputeHash($stream)
+    return ([System.BitConverter]::ToString($bytes) -replace '-', '').ToLowerInvariant()
+  } finally {
+    $stream.Dispose()
+    $sha.Dispose()
+  }
+}
+
 if ($Uninstall) {
   Remove-Shortcut
   if (Test-Path -LiteralPath $targetExe) {
@@ -52,7 +64,7 @@ if ($Uninstall) {
 if (-not [Environment]::Is64BitOperatingSystem) {
   throw 'TetrUI requires 64-bit Windows 10/11.'
 }
-if (-not $Repo -or $Repo -match '__REPO__') {
+if (-not $Repo -or $Repo -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') {
   throw 'Installer repository is not configured. Download install.ps1 from the official TetrUI release.'
 }
 
@@ -83,7 +95,7 @@ try {
   } else {
     throw 'Checksum file is invalid.'
   }
-  $actual = (Get-FileHash -LiteralPath $tmpExe -Algorithm SHA256).Hash.ToLowerInvariant()
+  $actual = Get-Sha256Hex $tmpExe
   if ($actual -ne $expected) {
     throw "SHA-256 mismatch. Expected $expected, got $actual. Download aborted."
   }
