@@ -41,8 +41,9 @@ jobs:
           }
           Write-Host "SHA-256 verified: $actual"
 
+          $pkgVersion = (Get-Content package.json -Raw | ConvertFrom-Json).version
           $version = (& .\dist\TetrUI.exe --version | Out-String).Trim()
-          if ($LASTEXITCODE -ne 0 -or $version -ne 'TetrUI 0.0.1') {
+          if ($LASTEXITCODE -ne 0 -or $version -ne "TetrUI $pkgVersion") {
             throw "Unexpected --version output: '$version' (exit $LASTEXITCODE)"
           }
           Write-Host "Version verified: $version"

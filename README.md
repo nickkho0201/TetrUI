@@ -251,7 +251,7 @@ node src\main.js --self-test
 # все тесты (логика, рендер, ввод, рекорды, сеть, runtime, целостность WAV)
 npm test
 # или без npm:
-node --test tests
+node --test
 
 # установить dev-зависимости для сборки exe (esbuild, postject, rcedit)
 npm install
