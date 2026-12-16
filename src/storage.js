@@ -14,6 +14,10 @@ const SCORES_FILE = path.join(DATA_DIR, 'scores.json');
 
 const NICKNAME_MAX_LEN = 16;
 const DEFAULT_NICKNAME = 'Игрок';
+const REPEAT_DELAY_MIN = 0;
+const REPEAT_DELAY_MAX = 1000;
+const REPEAT_DELAY_STEP = 10;
+const DEFAULT_REPEAT_DELAY = 170;
 
 const DEFAULT_SETTINGS = Object.freeze({
   music: true,
@@ -21,6 +25,7 @@ const DEFAULT_SETTINGS = Object.freeze({
   volume: 70,
   ghost: true,
   grid: true,
+  repeatDelay: DEFAULT_REPEAT_DELAY,
   difficulty: 'normal',
   nickname: DEFAULT_NICKNAME,
 });
@@ -38,6 +43,14 @@ function clampVolume(value) {
   return Math.max(0, Math.min(100, Math.round(n / 5) * 5));
 }
 
+/** Задержка начала автоповтора стрелок влево/вправо, мс. */
+function clampRepeatDelay(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return DEFAULT_SETTINGS.repeatDelay;
+  const clamped = Math.max(REPEAT_DELAY_MIN, Math.min(REPEAT_DELAY_MAX, n));
+  return Math.round(clamped / REPEAT_DELAY_STEP) * REPEAT_DELAY_STEP;
+}
+
 function normalizeSettings(raw) {
   const source = raw && typeof raw === 'object' ? raw : {};
   return {
@@ -46,6 +59,7 @@ function normalizeSettings(raw) {
     volume: clampVolume(source.volume === undefined ? DEFAULT_SETTINGS.volume : source.volume),
     ghost: typeof source.ghost === 'boolean' ? source.ghost : DEFAULT_SETTINGS.ghost,
     grid: typeof source.grid === 'boolean' ? source.grid : DEFAULT_SETTINGS.grid,
+    repeatDelay: clampRepeatDelay(source.repeatDelay === undefined ? DEFAULT_SETTINGS.repeatDelay : source.repeatDelay),
     difficulty: DIFFICULTIES[source.difficulty] ? source.difficulty : DEFAULT_SETTINGS.difficulty,
     nickname: normalizeNickname(source.nickname === undefined ? DEFAULT_SETTINGS.nickname : source.nickname),
   };
@@ -177,7 +191,12 @@ module.exports = {
   DEFAULT_SETTINGS,
   NICKNAME_MAX_LEN,
   DEFAULT_NICKNAME,
+  REPEAT_DELAY_MIN,
+  REPEAT_DELAY_MAX,
+  REPEAT_DELAY_STEP,
+  DEFAULT_REPEAT_DELAY,
   clampVolume,
+  clampRepeatDelay,
   normalizeNickname,
   normalizeSettings,
   loadSettings,

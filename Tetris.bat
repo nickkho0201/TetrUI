@@ -26,10 +26,14 @@ if errorlevel 1 (
 rem Work from the folder that contains this launcher.
 cd /d "%~dp0"
 
-rem Build the small audio mixer if it is missing (.NET Framework 4.x ships with Windows).
+rem Build the small helpers (audio mixer + arrow key release tracker) if they are missing.
 if not exist "bin\AudioHost.exe" call "scripts\build-audio.cmd" >nul 2>nul
+if not exist "bin\KeyHost.exe" call "scripts\build-audio.cmd" >nul 2>nul
 if not exist "bin\AudioHost.exe" (
   echo [!] AudioHost.exe was not built. The game will start without sound.
+)
+if not exist "bin\KeyHost.exe" (
+  echo [!] KeyHost.exe was not built. Arrow auto-repeat delay settings will use system key repeat.
 )
 
 rem Regenerate sound assets if they are missing.

@@ -122,9 +122,18 @@ test('экран выбора режима: классический и беск
 
 test('экран настроек: все переключатели, громкость и никнейм', () => {
   const { compact } = render({ screen: 'settings', settingsIndex: 2 });
-  for (const phrase of ['НАСТРОЙКИ', 'Музыка', 'Звуковые эффекты', 'Громкость', 'Никнейм', 'Игрок', 'Призрак фигуры', 'Сетка поля', 'Сбросить настройки', '70%', 'ВКЛ', 'ENTER']) {
+  for (const phrase of ['НАСТРОЙКИ', 'Музыка', 'Звуковые эффекты', 'Громкость', 'Никнейм', 'Игрок', 'Призрак фигуры', 'Сетка поля', 'Задержка стрелок', '170 мс', 'Сбросить настройки', '70%', 'ВКЛ', 'ENTER']) {
     assert.ok(compact.includes(phrase), `в настройках нет «${phrase}»`);
   }
+  const focusedDelay = render({ screen: 'settings', settingsIndex: 6 }).compact;
+  assert.ok(focusedDelay.includes('‹ 170 мс ›'));
+  assert.ok(focusedDelay.includes('шаг 10 мс'));
+  const customDelay = render({
+    screen: 'settings',
+    settingsIndex: 6,
+    settings: Object.assign({}, DEFAULT_SETTINGS, { repeatDelay: 250 }),
+  }).compact;
+  assert.ok(customDelay.includes('‹ 250 мс ›'));
   const off = render({
     screen: 'settings',
     settings: Object.assign({}, DEFAULT_SETTINGS, { music: false, sfx: false, volume: 0, ghost: false, grid: false, nickname: 'Аня' }),

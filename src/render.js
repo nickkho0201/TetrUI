@@ -2,6 +2,7 @@
 
 const { style, mix } = require('./tui');
 const { version: APP_VERSION } = require('../package.json');
+const storage = require('./storage');
 const {
   COLS,
   ROWS,
@@ -559,10 +560,14 @@ const SETTINGS_ITEMS = [
   { key: 'nickname', label: 'Никнейм' },
   { key: 'ghost', label: 'Призрак фигуры' },
   { key: 'grid', label: 'Сетка поля' },
+  { key: 'repeatDelay', label: 'Задержка стрелок' },
   { key: 'reset', label: 'Сбросить настройки' },
 ];
 
 function renderSettings(c, app) {
+  const settingsHint = app.settingsIndex === 6 && !app.settingsEditing
+    ? '← → изменить (шаг 10 мс), Enter — сбросить на 170 мс.'
+    : 'Никнейм используется в мультиплеере вместо имени компьютера.';
   c.clear(style(P.text, P.bg));
   drawLogo(c, 1);
   drawTitle(c, 7, 'НАСТРОЙКИ');
@@ -570,7 +575,7 @@ function renderSettings(c, app) {
   const px = 14;
   const py = 9;
   const pw = 72;
-  const ph = 16;
+  const ph = 17;
   const fill = P.panel;
   drawPanel(c, px, py, pw, ph, { fill });
   const barX = px + 2;
@@ -621,6 +626,10 @@ function renderSettings(c, app) {
       }
       const valueText = selected ? `‹ ${settings.volume}% ›` : `${settings.volume}%`;
       c.right(y, valueRight, valueText, selected ? accentSid : style(P.text, P.panel, 'b'));
+    } else if (item.key === 'repeatDelay') {
+      const ms = storage.clampRepeatDelay(settings.repeatDelay);
+      const valueText = selected ? `‹ ${ms} мс ›` : `${ms} мс`;
+      c.right(y, valueRight, valueText, selected ? accentSid : style(P.cyan, P.panel, 'b'));
     } else if (item.key === 'nickname') {
       const rawNick = settings.nickname || '';
       const isEditing = selected && editing;
@@ -657,7 +666,7 @@ function renderSettings(c, app) {
   drawFooter(c, 26, editing
     ? 'Ввод текста      Backspace  удалить      ENTER  сохранить      ESC  отменить'
     : '↑ ↓  выбрать      ← →  изменить      ENTER  изменить / переключить      ESC  назад');
-  drawFooter(c, 28, 'Никнейм используется в мультиплеере вместо имени компьютера.');
+  drawFooter(c, 28, settingsHint);
 }
 
 // ---------------------------------------------------------------------------

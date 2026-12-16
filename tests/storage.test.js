@@ -33,6 +33,7 @@ test('настройки по умолчанию при отсутствии ф�
     volume: 70,
     ghost: true,
     grid: true,
+    repeatDelay: 170,
     difficulty: 'normal',
     nickname: 'Игрок',
   });
@@ -55,6 +56,7 @@ test('сохранение и загрузка настроек, нормали�
     volume: 68,
     ghost: false,
     grid: true,
+    repeatDelay: 234,
     difficulty: 'hard',
     nickname: 'Тестер',
   });
@@ -63,6 +65,7 @@ test('сохранение и загрузка настроек, нормали�
   assert.equal(saved.volume, 70, 'громкость округляется до шага 5');
   assert.equal(saved.ghost, false);
   assert.equal(saved.grid, true);
+  assert.equal(saved.repeatDelay, 230, 'задержка стрелок округляется до шага 10 мс');
   assert.equal(saved.difficulty, 'hard');
   assert.equal(saved.nickname, 'Тестер');
 
@@ -87,6 +90,14 @@ test('битый JSON и неверные значения не роняют з�
   assert.equal(loaded.difficulty, 'normal');
   assert.equal(loaded.ghost, true);
   assert.equal(loaded.nickname, 'Игрок');
+  assert.equal(loaded.repeatDelay, 170);
+
+  fs.writeFileSync(
+    storage.SETTINGS_FILE,
+    JSON.stringify({ repeatDelay: 5000 }),
+    'utf8',
+  );
+  assert.equal(storage.loadSettings().repeatDelay, 1000);
 });
 
 test('clampVolume: шаг 5, диапазон 0..100', () => {
@@ -98,6 +109,18 @@ test('clampVolume: шаг 5, диапазон 0..100', () => {
   assert.equal(storage.clampVolume(100), 100);
   assert.equal(storage.clampVolume(250), 100);
   assert.equal(storage.clampVolume('abc'), 70);
+});
+
+test('clampRepeatDelay: шаг 10 мс, диапазон 0..1000', () => {
+  assert.equal(storage.clampRepeatDelay(-50), 0);
+  assert.equal(storage.clampRepeatDelay(0), 0);
+  assert.equal(storage.clampRepeatDelay(3), 0);
+  assert.equal(storage.clampRepeatDelay(6), 10);
+  assert.equal(storage.clampRepeatDelay(174), 170);
+  assert.equal(storage.clampRepeatDelay(250), 250);
+  assert.equal(storage.clampRepeatDelay(9999), 1000);
+  assert.equal(storage.clampRepeatDelay('abc'), 170);
+  assert.equal(storage.clampRepeatDelay(undefined), 170);
 });
 
 test('пустая и повреждённая таблица рекордов', () => {

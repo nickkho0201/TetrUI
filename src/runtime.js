@@ -68,7 +68,7 @@ function readManifest(sea) {
   const raw = sea.getAsset('asset-manifest.json');
   const text = typeof raw === 'string' ? raw : Buffer.from(raw).toString('utf8');
   const manifest = JSON.parse(text);
-  if (!manifest || !Array.isArray(manifest.audio) || !manifest.audioHost) {
+  if (!manifest || !Array.isArray(manifest.audio) || !manifest.audioHost || !manifest.keyHost) {
     throw new Error('В exe отсутствует корректный манифест встроенных ресурсов');
   }
   return manifest;
@@ -120,6 +120,7 @@ function getResources() {
       runtimeDir: null,
       audioDir: path.join(root, 'assets', 'audio'),
       audioHostPath: path.join(root, 'bin', 'AudioHost.exe'),
+      keyHostPath: path.join(root, 'bin', 'KeyHost.exe'),
       buildId: null,
     };
     return resourcesCache;
@@ -137,6 +138,7 @@ function getResources() {
   const runtimeDir = path.join(getAppDataRoot(), 'runtime', buildId);
   const audioDir = path.join(runtimeDir, 'audio');
   const audioHostPath = path.join(runtimeDir, 'bin', 'AudioHost.exe');
+  const keyHostPath = path.join(runtimeDir, 'bin', 'KeyHost.exe');
 
   if (manifest) {
     for (const entry of manifest.audio) {
@@ -144,6 +146,7 @@ function getResources() {
       ensureEmbeddedAsset(sea, entry.key, target, entry.size);
     }
     ensureEmbeddedAsset(sea, manifest.audioHost.key, audioHostPath, manifest.audioHost.size);
+    ensureEmbeddedAsset(sea, manifest.keyHost.key, keyHostPath, manifest.keyHost.size);
   }
 
   resourcesCache = {
@@ -151,6 +154,7 @@ function getResources() {
     runtimeDir,
     audioDir,
     audioHostPath,
+    keyHostPath,
     buildId,
     manifest,
   };
@@ -214,6 +218,14 @@ function runSelfTest() {
     hostOk = false;
   }
   add(hostOk, `AudioHost.exe: ${hostOk ? resources.audioHostPath : 'не найден'}`);
+
+  let keyHostOk = false;
+  try {
+    keyHostOk = fs.existsSync(resources.keyHostPath) && fs.statSync(resources.keyHostPath).size > 1000;
+  } catch (error) {
+    keyHostOk = false;
+  }
+  add(keyHostOk, `KeyHost.exe: ${keyHostOk ? resources.keyHostPath : 'не найден'}`);
 
   if (resources.packaged && extractionProblems.length > 0) {
     add(false, `extraction problems: ${extractionProblems.join('; ')}`);

@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { EventEmitter } = require('events');
 
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tetris-tui-app-'));
 process.env.TETRIS_DATA_DIR = tempDir;
@@ -24,7 +25,7 @@ test.beforeEach(() => {
   for (const file of fs.readdirSync(tempDir)) fs.unlinkSync(path.join(tempDir, file));
 });
 
-function makeApp() {
+function makeApp(extra = {}) {
   const sfx = [];
   const music = [];
   const audio = {
@@ -44,7 +45,7 @@ function makeApp() {
     render() {},
     renderNotice() {},
   };
-  const app = new App({ audio, terminal });
+  const app = new App(Object.assign({ audio, terminal }, extra));
   app.running = true;
   app.render = () => {};
   app.sfxLog = sfx;
@@ -240,6 +241,100 @@ test('игровые клавиши: движение, поворот, паде�
   assert.equal(app.gameState, 'playing');
 });
 
+test('задержка автоповтора стрелок: настройка из settings и удержание клавиши', () => {
+  const keyState = new EventEmitter();
+  keyState.available = true;
+  keyState.dispose = () => {};
+  const app = makeApp({ keyState });
+  startPlaying(app);
+  const game = app.game;
+  game.active = { type: 'T', rotation: 0, x: 4, y: 5 };
+  game.drainEvents();
+
+  // Настройка применяется к задержке начала автоповтора.
+  app.settings.repeatDelay = 200;
+  app.commitSettings();
+  const now = 50_000;
+  app.handleHorizontalKey(-1, now);
+  assert.equal(game.active.x, 3, 'первое нажатие двигает фигуру сразу');
+  assert.equal(app.moveHold.dir, -1);
+  assert.equal(app.moveHold.nextRepeatAt, now + 200);
+
+  // Повторные keydown-события ОС не двигают фигуру сами по себе.
+  app.handleHorizontalKey(-1, now + 30);
+  assert.equal(game.active.x, 3);
+
+  app.updateMoveRepeat(now + 199);
+  assert.equal(game.active.x, 3, 'до истечения задержки повтора нет');
+  app.updateMoveRepeat(now + 200);
+  assert.equal(game.active.x, 2, 'после задержки начинается автоповтор');
+  assert.equal(app.moveHold.nextRepeatAt, now + 250);
+
+  app.updateMoveRepeat(now + 240);
+  assert.equal(game.active.x, 2);
+  app.updateMoveRepeat(now + 250);
+  assert.equal(game.active.x, 1);
+  app.updateMoveRepeat(now + 300);
+  assert.equal(game.active.x, 0);
+
+  // Отпускание клавиши (событие от KeyHost) останавливает автоповтор.
+  app.moveHold.dir = -1;
+  keyState.emit('left_up');
+  assert.equal(app.moveHold.dir, 0);
+  app.updateMoveRepeat(now + 500);
+  assert.equal(game.active.x, 0);
+
+  // Новое нажатие снова двигает сразу; смена направления работает.
+  app.handleHorizontalKey(1, now + 1000);
+  assert.equal(game.active.x, 1);
+  assert.equal(app.moveHold.nextRepeatAt, now + 1200);
+  keyState.emit('right_up');
+  assert.equal(app.moveHold.dir, 0);
+
+  // Нулевая задержка: повтор срабатывает при следующем обновлении.
+  app.settings.repeatDelay = 0;
+  app.handleHorizontalKey(-1, now + 2000);
+  assert.equal(game.active.x, 0);
+  assert.equal(app.moveHold.nextRepeatAt, now + 2000);
+  app.updateMoveRepeat(now + 2010);
+  assert.equal(game.active.x, 0, 'у стены движение не происходит, но таймер продолжает работать');
+
+  // Другие клавиши и пауза сбрасывают удержание.
+  app.handleHorizontalKey(1, now + 3000);
+  assert.equal(game.active.x, 1);
+  app.onKey('char', 'p');
+  assert.equal(app.gameState, 'paused');
+  assert.equal(app.moveHold.dir, 0);
+
+  // Через onKey: при доступном KeyHost первое нажатие двигает сразу,
+  // повторное событие ОС игнорируется, отпускание останавливает автоповтор.
+  press(app, 'char', 'p'); // продолжить игру
+  assert.equal(app.gameState, 'playing');
+  app.settings.repeatDelay = 100;
+  app.moveHold.dir = 0;
+  press(app, 'left');
+  assert.equal(game.active.x, 0);
+  const holdNext = app.moveHold.nextRepeatAt;
+  assert.equal(holdNext, app.now + 100);
+  press(app, 'left');
+  assert.equal(game.active.x, 0, 'повтор keydown от ОС не двигает фигуру');
+  app.updateMoveRepeat(holdNext);
+  assert.equal(game.active.x, 0, 'у стены повтор не двигает, но таймер обновляется');
+  assert.equal(app.moveHold.dir, -1);
+  keyState.emit('left_up');
+  assert.equal(app.moveHold.dir, 0);
+
+  // Без KeyHost поведение прежнее: каждое событие ОС двигает фигуру.
+  app.keyState.available = false;
+  press(app, 'left');
+  assert.equal(app.moveHold.dir, 0);
+  game.active.x = 4;
+  press(app, 'left');
+  assert.equal(game.active.x, 3);
+  press(app, 'left');
+  assert.equal(game.active.x, 2);
+});
+
 test('жёсткий сброс пробелом и защита от повторного пробела', () => {
   const app = makeApp();
   startPlaying(app);
@@ -432,13 +527,37 @@ test('настройки: переключатели, громкость, сбр
   press(app, 'enter');
   assert.equal(app.settings.grid, false);
 
+  // Задержка стрелок: шаг 10 мс, диапазон 0..1000, Enter сбрасывает на 170.
+  press(app, 'down');
+  assert.equal(app.settingsIndex, 6);
+  press(app, 'left');
+  assert.equal(app.settings.repeatDelay, 160);
+  assert.equal(storage.loadSettings().repeatDelay, 160);
+  press(app, 'right');
+  press(app, 'right');
+  assert.equal(app.settings.repeatDelay, 180);
+  for (let i = 0; i < 30; i += 1) {
+    app.lastNavAt = 0;
+    app.onKey('left');
+  }
+  assert.equal(app.settings.repeatDelay, 0);
+  for (let i = 0; i < 120; i += 1) {
+    app.lastNavAt = 0;
+    app.onKey('right');
+  }
+  assert.equal(app.settings.repeatDelay, 1000);
+  press(app, 'enter');
+  assert.equal(app.settings.repeatDelay, 170);
+  press(app, 'left');
+  assert.equal(app.settings.repeatDelay, 160);
+
   // Сложность меняется отдельно и не сбрасывается настройками поля.
   app.settings.difficulty = 'hard';
   app.commitSettings();
 
   // Сброс настроек.
   press(app, 'down');
-  assert.equal(app.settingsIndex, 6);
+  assert.equal(app.settingsIndex, 7);
   press(app, 'enter');
   assert.deepEqual(app.settings, {
     music: true,
@@ -446,6 +565,7 @@ test('настройки: переключатели, громкость, сбр
     volume: 70,
     ghost: true,
     grid: true,
+    repeatDelay: 170,
     difficulty: 'normal',
     nickname: 'Игрок',
   });

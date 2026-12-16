@@ -85,12 +85,21 @@ function buildManifest() {
     size: hostData.length,
     sha256: sha256Buffer(hostData),
   };
+  const keyHostFile = path.join(ROOT, 'bin', 'KeyHost.exe');
+  const keyHostData = fs.readFileSync(keyHostFile);
+  const keyHost = {
+    key: 'bin/KeyHost.exe',
+    file: keyHostFile,
+    size: keyHostData.length,
+    sha256: sha256Buffer(keyHostData),
+  };
   const buildId = sha256Buffer(
     Buffer.from(
       JSON.stringify({
         version: PKG.version,
         audio: audio.map((a) => `${a.name}:${a.size}:${a.sha256}`),
         host: `${audioHost.size}:${audioHost.sha256}`,
+        keyHost: `${keyHost.size}:${keyHost.sha256}`,
       }),
     ),
   ).slice(0, 12);
@@ -101,8 +110,14 @@ function buildManifest() {
     buildId,
     audio: audio.map(({ name, key, size, sha256 }) => ({ name, key, size, sha256 })),
     audioHost: { key: audioHost.key, size: audioHost.size, sha256: audioHost.sha256 },
+    keyHost: { key: keyHost.key, size: keyHost.size, sha256: keyHost.sha256 },
   };
-  return { manifest, audioFiles: audio.map((a) => ({ key: a.key, file: a.file })), audioHostFile: audioHost.file };
+  return {
+    manifest,
+    audioFiles: audio.map((a) => ({ key: a.key, file: a.file })),
+    audioHostFile: audioHost.file,
+    keyHostFile: keyHost.file,
+  };
 }
 
 async function main() {
@@ -111,6 +126,9 @@ async function main() {
   }
   if (!fs.existsSync(path.join(ROOT, 'bin', 'AudioHost.exe'))) {
     throw new Error('Не найден bin/AudioHost.exe. Соберите его через scripts\\build-audio.cmd.');
+  }
+  if (!fs.existsSync(path.join(ROOT, 'bin', 'KeyHost.exe'))) {
+    throw new Error('Не найден bin/KeyHost.exe. Соберите его через scripts\\build-audio.cmd.');
   }
   if (!fs.existsSync(path.join(ROOT, 'assets', 'icon.ico'))) {
     throw new Error('Не найдена иконка assets/icon.ico. Запустите: node tools\\make-icon.js');
@@ -139,11 +157,12 @@ async function main() {
   });
 
   console.log('[2/7] Подготовка манифеста встроенных ассетов...');
-  const { manifest, audioFiles, audioHostFile } = buildManifest();
+  const { manifest, audioFiles, audioHostFile, keyHostFile } = buildManifest();
   fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
   const seaAssets = { 'asset-manifest.json': manifestPath };
   for (const item of audioFiles) seaAssets[item.key] = item.file;
   seaAssets[manifest.audioHost.key] = audioHostFile;
+  seaAssets[manifest.keyHost.key] = keyHostFile;
   const seaConfig = {
     main: bundlePath,
     output: blobPath,

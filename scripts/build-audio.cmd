@@ -10,4 +10,6 @@ if not exist "%CSC%" (
 if not exist "bin" mkdir "bin"
 "%CSC%" /nologo /optimize+ /target:exe /out:"bin\AudioHost.exe" "audio\AudioHost.cs"
 if errorlevel 1 exit /b 1
-echo Built bin\AudioHost.exe
+"%CSC%" /nologo /optimize+ /target:exe /out:"bin\KeyHost.exe" "input\KeyHost.cs"
+if errorlevel 1 exit /b 1
+echo Built bin\AudioHost.exe and bin\KeyHost.exe

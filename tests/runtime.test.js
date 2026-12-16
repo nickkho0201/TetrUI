@@ -30,11 +30,14 @@ test('runtime в режиме исходников: пути к ассетам, 
   assert.equal(resources.audioDir, path.join(runtime.getRootDir(), 'assets', 'audio'));
   assert.equal(resources.audioHostPath, path.join(runtime.getRootDir(), 'bin', 'AudioHost.exe'));
   assert.ok(fs.existsSync(resources.audioHostPath));
+  assert.equal(resources.keyHostPath, path.join(runtime.getRootDir(), 'bin', 'KeyHost.exe'));
+  assert.ok(fs.existsSync(resources.keyHostPath));
 
   const result = runtime.runSelfTest();
   assert.equal(result.ok, true, result.lines.join('\n'));
   assert.ok(result.lines.some((line) => line.includes('audio files: 29/29')));
   assert.ok(result.lines.some((line) => line.includes('AudioHost.exe')));
+  assert.ok(result.lines.some((line) => line.includes('KeyHost.exe')));
   assert.ok(result.lines.some((line) => line.includes('data dir writable')));
   // self-test не оставляет мусора в каталоге данных.
   assert.deepEqual(fs.readdirSync(tempDir), []);

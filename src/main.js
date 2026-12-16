@@ -5,6 +5,7 @@ const storage = require('./storage');
 const runtime = require('./runtime');
 const APP_VERSION = require('../package.json').version;
 const { AudioClient } = require('./audio');
+const { KeyState } = require('./keys');
 const { Canvas, Terminal } = require('./tui');
 const { renderApp, WIDTH, HEIGHT, P, COUNTDOWN_STEP_MS, START_FLASH_MS, TOAST_MS, fmtInt } = require('./render');
 const {
@@ -25,8 +26,9 @@ const MENU_COUNT = 6;
 const MENU_MP = 3;
 const MENU_SETTINGS = 4;
 const MENU_EXIT = 5;
-const SETTINGS_COUNT = 7;
-const SETTINGS_KEYS = ['music', 'sfx', 'volume', 'nickname', 'ghost', 'grid', 'reset'];
+const SETTINGS_COUNT = 8;
+const SETTINGS_KEYS = ['music', 'sfx', 'volume', 'nickname', 'ghost', 'grid', 'repeatDelay', 'reset'];
+const MOVE_REPEAT_RATE_MS = 50;
 const MP_LOBBY_TTL_MS = 3600;
 const MP_CREATE_FIELDS = 6;
 const MP_LOBBY_NAME_MAX = 24;
@@ -168,6 +170,12 @@ class App {
     this.terminal = options.terminal || new Terminal(process.stdout);
     this.canvas = new Canvas(WIDTH, HEIGHT);
     this.audio = options.audio || new AudioClient(runtime.getResources());
+    this.keyState = options.keyState || null;
+    if (this.keyState && typeof this.keyState.on === 'function') {
+      this.keyState.on('left_up', () => this.handleArrowRelease(-1));
+      this.keyState.on('right_up', () => this.handleArrowRelease(1));
+      this.keyState.on('unavailable', () => this.stopMoveHold());
+    }
 
     this.settings = storage.loadSettings();
     this.scores = storage.loadScores();
@@ -221,6 +229,7 @@ class App {
     this.spaceLastAt = 0;
     this.spaceRepeatActive = false;
     this.spaceHadFirst = false;
+    this.moveHold = { dir: 0, nextRepeatAt: 0 };
 
     this.running = false;
     this.quitting = false;
@@ -275,6 +284,8 @@ class App {
     } catch (error) {
       // ignore
     }
+    this.stopMoveHold();
+    if (this.keyState && typeof this.keyState.dispose === 'function') this.keyState.dispose();
     this.shutdownMp();
     this.audio.dispose();
   }
@@ -334,6 +345,7 @@ class App {
         }
       } else if (this.gameState === 'playing' || (this.mpMatch && this.gameState === 'match_menu')) {
         // В сетевом матче игра идёт даже при открытом меню выхода — паузы нет.
+        if (this.gameState === 'playing') this.updateMoveRepeat(now);
         this.game.update(dt);
         this.handleGameEvents(this.game.drainEvents());
         if (this.mpMatch) this.syncMpState();
@@ -377,6 +389,11 @@ class App {
       this.quit(0);
       return;
     }
+    if (name === 'left_up' || name === 'right_up') {
+      this.handleArrowRelease(name === 'left_up' ? -1 : 1);
+      return;
+    }
+    if (name !== 'left' && name !== 'right') this.stopMoveHold();
     this.now = Date.now();
     switch (this.screen) {
       case 'menu':
@@ -527,6 +544,7 @@ class App {
   }
 
   goMenu(menuIndex = 0) {
+    this.stopMoveHold();
     this.shutdownMp();
     this.settingsEditing = false;
     this.settingsEditError = '';
@@ -703,6 +721,16 @@ class App {
       return;
     }
 
+    if (key === 'repeatDelay') {
+      const before = storage.clampRepeatDelay(this.settings.repeatDelay);
+      const next = storage.clampRepeatDelay(before + delta * storage.REPEAT_DELAY_STEP);
+      if (next === before) return;
+      this.settings.repeatDelay = next;
+      this.commitSettings();
+      this.playSfx('ui_move', 0.7);
+      return;
+    }
+
     if (key === 'reset') return;
 
     // Булевы настройки: любое направление переключает значение.
@@ -743,6 +771,16 @@ class App {
       return;
     }
 
+    if (key === 'repeatDelay') {
+      const next = storage.DEFAULT_REPEAT_DELAY;
+      if (storage.clampRepeatDelay(this.settings.repeatDelay) !== next) {
+        this.settings.repeatDelay = next;
+        this.commitSettings();
+      }
+      this.playSfx('ui_select', 0.8);
+      return;
+    }
+
     this.toggleSetting(key);
   }
 
@@ -766,8 +804,60 @@ class App {
 
   // ---------- игра ----------
 
+  getRepeatDelayMs() {
+    return storage.clampRepeatDelay(this.settings.repeatDelay);
+  }
+
+  hasArrowHoldSupport() {
+    return Boolean(this.keyState && this.keyState.available);
+  }
+
+  handleArrowRelease(dir) {
+    if (this.moveHold && this.moveHold.dir === dir) this.stopMoveHold();
+  }
+
+  stopMoveHold() {
+    if (!this.moveHold) this.moveHold = { dir: 0, nextRepeatAt: 0 };
+    this.moveHold.dir = 0;
+    this.moveHold.nextRepeatAt = 0;
+  }
+
+  moveHorizontal(dir) {
+    if (!this.game || this.gameState !== 'playing') return false;
+    const moved = this.game.move(dir);
+    if (moved) {
+      this.handleGameEvents(this.game.drainEvents());
+      if (this.mpMatch) this.syncMpState();
+    }
+    return moved;
+  }
+
+  handleHorizontalKey(dir, now) {
+    if (this.gameState !== 'playing' || !this.game) return;
+    const hold = this.moveHold;
+    // Повторные keydown-события от ОС для уже удерживаемой стрелки игнорируем:
+    // темп и задержку задаёт updateMoveRepeat с настройкой пользователя.
+    if (hold.dir === dir) return;
+    hold.dir = dir;
+    hold.nextRepeatAt = now + this.getRepeatDelayMs();
+    this.moveHorizontal(dir);
+  }
+
+  updateMoveRepeat(now) {
+    const hold = this.moveHold;
+    if (!hold || !hold.dir) return;
+    if (this.screen !== 'game' || this.gameState !== 'playing' || !this.game) {
+      this.stopMoveHold();
+      return;
+    }
+    if (now < hold.nextRepeatAt) return;
+    this.moveHorizontal(hold.dir);
+    hold.nextRepeatAt = now + MOVE_REPEAT_RATE_MS;
+  }
+
   startGame(mode) {
     const difficulty = this.settings.difficulty;
+    this.stopMoveHold();
     this.mpMatch = null;
     this.game = new Game({ mode, difficulty });
     this.screen = 'game';
@@ -807,6 +897,7 @@ class App {
   pauseGame() {
     if (this.mpMatch) return;
     if (!this.game || this.gameState !== 'playing') return;
+    this.stopMoveHold();
     this.gameState = 'paused';
     this.pauseIndex = 0;
     this.playSfx('ui_pause', 0.8);
@@ -889,11 +980,17 @@ class App {
       return;
     }
 
-    if (name === 'left') {
-      this.game.move(-1);
-    } else if (name === 'right') {
-      this.game.move(1);
-    } else if (name === 'up' || App.isChar(ch, 'x', 'ч')) {
+    if (name === 'left' || name === 'right') {
+      const dir = name === 'left' ? -1 : 1;
+      // Если доступен KeyHost (события отпускания стрелок), задержку и
+      // автоповтор ведёт приложение. Без него сохраняем прежнее поведение
+      // (движение по повторным событиям клавиатуры от ОС).
+      if (this.hasArrowHoldSupport()) this.handleHorizontalKey(dir, this.now);
+      else this.moveHorizontal(dir);
+      return;
+    }
+
+    if (name === 'up' || App.isChar(ch, 'x', 'ч')) {
       this.game.rotate(1);
     } else if (App.isChar(ch, 'z', 'я')) {
       this.game.rotate(-1);
@@ -990,6 +1087,7 @@ class App {
   finishGame(outcome) {
     const game = this.game;
     if (!game) return;
+    this.stopMoveHold();
     const result = {
       outcome,
       mode: game.mode,
@@ -1984,6 +2082,7 @@ class App {
   // ---------- мультиплеер: матч ----------
 
   startMpMatch(msg) {
+    this.stopMoveHold();
     this.mpChatInput = null;
     this.mpChatScroll = 0;
     const youId = this.mpHost ? 'host' : this.mpLobby ? this.mpLobby.youId : null;
@@ -2076,6 +2175,7 @@ class App {
   finishLocalMpRound(outcome) {
     const match = this.mpMatch;
     if (!match || match.localFinished) return;
+    this.stopMoveHold();
     match.localFinished = true;
     match.localOutcome = outcome === 'win' ? 'win' : 'over';
     this.gameState = 'mp_wait';
@@ -2149,6 +2249,7 @@ class App {
   openMpMenu() {
     if (!this.mpMatch) return;
     if (this.gameState !== 'playing' && this.gameState !== 'mp_wait' && this.gameState !== 'match_menu') return;
+    this.stopMoveHold();
     if (this.gameState !== 'match_menu') this.mpMenuReturnState = this.gameState;
     this.gameState = 'match_menu';
     this.mpMenuIndex = 0;
@@ -2315,7 +2416,8 @@ function main() {
     process.exit(1);
   }
 
-  const app = new App();
+  const keyState = new KeyState(runtime.getResources());
+  const app = new App({ keyState });
   let failed = false;
 
   const fatal = (error) => {

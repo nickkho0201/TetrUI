@@ -127,6 +127,8 @@ test('исполняемые и вспомогательные файлы про
     'Играть.bat',
     'bin/AudioHost.exe',
     'audio/AudioHost.cs',
+    'bin/KeyHost.exe',
+    'input/KeyHost.cs',
     'scripts/build-audio.cmd',
     'src/main.js',
     'src/tetris.js',
@@ -142,4 +144,7 @@ test('исполняемые и вспомогательные файлы про
   const host = fs.readFileSync(path.join(ROOT, 'bin', 'AudioHost.exe'));
   assert.ok(host.length > 4000, 'AudioHost.exe выглядит пустым');
   assert.equal(host.subarray(0, 2).toString('ascii'), 'MZ', 'AudioHost.exe должен быть PE-файлом Windows');
+  const keyHost = fs.readFileSync(path.join(ROOT, 'bin', 'KeyHost.exe'));
+  assert.ok(keyHost.length > 2000, 'KeyHost.exe выглядит пустым');
+  assert.equal(keyHost.subarray(0, 2).toString('ascii'), 'MZ', 'KeyHost.exe должен быть PE-файлом Windows');
 });
