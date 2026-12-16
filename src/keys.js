@@ -5,9 +5,12 @@ const path = require('path');
 const { spawn } = require('child_process');
 const { EventEmitter } = require('events');
 
+const TERMINAL_TITLE = 'ТЕТРИС';
+
 /**
- * Клиент KeyHost.exe: сообщает об отпускании стрелок ←/→ (left_up/right_up),
- * чтобы приложение могло точно останавливать автоповтор при удержании.
+ * Клиент KeyHost.exe: сообщает о нажатиях/отпусканиях стрелок ←/→ и о
+ * моментах, когда нужно сдвинуть фигуру (первое нажатие + автоповтор).
+ * KeyHost сам выдерживает настроенную задержку и частоту повтора.
  * Если exe недоступен (не Windows или файла нет), события просто не приходят.
  */
 class KeyState extends EventEmitter {
@@ -26,7 +29,7 @@ class KeyState extends EventEmitter {
     if (!this.exePath || !fs.existsSync(this.exePath)) return;
 
     try {
-      const child = spawn(this.exePath, [], {
+      const child = spawn(this.exePath, [TERMINAL_TITLE], {
         stdio: ['pipe', 'pipe', 'ignore'],
         windowsHide: true,
       });
@@ -50,6 +53,16 @@ class KeyState extends EventEmitter {
     return Boolean(this.proc);
   }
 
+  setRepeatDelay(ms) {
+    if (!this.proc || !this.proc.stdin || !this.proc.stdin.writable) return;
+    const value = Math.max(0, Math.min(10000, Math.round(Number(ms) || 0)));
+    try {
+      this.proc.stdin.write(`delay ${value}\n`);
+    } catch (error) {
+      // ignore
+    }
+  }
+
   onProcGone(child) {
     if (this.proc !== child) return;
     this.proc = null;
@@ -62,12 +75,7 @@ class KeyState extends EventEmitter {
     while (idx >= 0) {
       const line = this.buffer.slice(0, idx).trim();
       this.buffer = this.buffer.slice(idx + 1);
-      const parts = line.split(' ');
-      if (parts.length === 2 && (parts[0] === 'left' || parts[0] === 'right')) {
-        const side = parts[0];
-        if (parts[1] === '0') this.emit(`${side}_up`);
-        else if (parts[1] === '1') this.emit(`${side}_down`);
-      }
+      if (line) this.emit(line);
       idx = this.buffer.indexOf('\n');
     }
   }
@@ -95,4 +103,4 @@ class KeyState extends EventEmitter {
   }
 }
 
-module.exports = { KeyState };
+module.exports = { KeyState, TERMINAL_TITLE };

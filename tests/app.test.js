@@ -241,98 +241,67 @@ test('игровые клавиши: движение, поворот, паде�
   assert.equal(app.gameState, 'playing');
 });
 
-test('задержка автоповтора стрелок: настройка из settings и удержание клавиши', () => {
+test('KeyHost управляет горизонтальным движением и получает задержку из настроек', () => {
   const keyState = new EventEmitter();
   keyState.available = true;
+  keyState.delays = [];
+  keyState.setRepeatDelay = (ms) => keyState.delays.push(ms);
   keyState.dispose = () => {};
   const app = makeApp({ keyState });
+  assert.deepEqual(keyState.delays, [170], 'задержка по умолчанию передана KeyHost при старте');
   startPlaying(app);
   const game = app.game;
   game.active = { type: 'T', rotation: 0, x: 4, y: 5 };
   game.drainEvents();
 
-  // Настройка применяется к задержке начала автоповтора.
-  app.settings.repeatDelay = 200;
-  app.commitSettings();
-  const now = 50_000;
-  app.handleHorizontalKey(-1, now);
-  assert.equal(game.active.x, 3, 'первое нажатие двигает фигуру сразу');
-  assert.equal(app.moveHold.dir, -1);
-  assert.equal(app.moveHold.nextRepeatAt, now + 200);
+  // Терминальные keydown-события не дублируют движение, пока работает KeyHost.
+  press(app, 'left');
+  assert.equal(game.active.x, 4);
+  press(app, 'left');
+  assert.equal(game.active.x, 4);
 
-  // Повторные keydown-события ОС не двигают фигуру сами по себе.
-  app.handleHorizontalKey(-1, now + 30);
-  assert.equal(game.active.x, 3);
-
-  app.updateMoveRepeat(now + 199);
-  assert.equal(game.active.x, 3, 'до истечения задержки повтора нет');
-  app.updateMoveRepeat(now + 200);
-  assert.equal(game.active.x, 2, 'после задержки начинается автоповтор');
-  assert.equal(app.moveHold.nextRepeatAt, now + 250);
-
-  app.updateMoveRepeat(now + 240);
-  assert.equal(game.active.x, 2);
-  app.updateMoveRepeat(now + 250);
-  assert.equal(game.active.x, 1);
-  app.updateMoveRepeat(now + 300);
-  assert.equal(game.active.x, 0);
-
-  // Отпускание клавиши (событие от KeyHost) останавливает автоповтор.
-  app.moveHold.dir = -1;
+  // KeyHost присылает первое нажатие и повторы отдельными событиями.
+  keyState.emit('left_down');
+  keyState.emit('left_move');
+  assert.equal(game.active.x, 3, 'первое нажатие сдвигает фигуру сразу');
+  keyState.emit('left_move');
+  assert.equal(game.active.x, 2, 'повтор сдвигает ещё на клетку');
   keyState.emit('left_up');
-  assert.equal(app.moveHold.dir, 0);
-  app.updateMoveRepeat(now + 500);
-  assert.equal(game.active.x, 0);
+  assert.equal(game.active.x, 2, 'после отпускания событий нет — инерции нет');
 
-  // Новое нажатие снова двигает сразу; смена направления работает.
-  app.handleHorizontalKey(1, now + 1000);
-  assert.equal(game.active.x, 1);
-  assert.equal(app.moveHold.nextRepeatAt, now + 1200);
-  keyState.emit('right_up');
-  assert.equal(app.moveHold.dir, 0);
+  // Смена направления и удержание двух стрелок — приходят только move-события.
+  keyState.emit('right_move');
+  assert.equal(game.active.x, 3);
+  keyState.emit('left_move');
+  assert.equal(game.active.x, 2);
 
-  // Нулевая задержка: повтор срабатывает при следующем обновлении.
-  app.settings.repeatDelay = 0;
-  app.handleHorizontalKey(-1, now + 2000);
-  assert.equal(game.active.x, 0);
-  assert.equal(app.moveHold.nextRepeatAt, now + 2000);
-  app.updateMoveRepeat(now + 2010);
-  assert.equal(game.active.x, 0, 'у стены движение не происходит, но таймер продолжает работать');
-
-  // Другие клавиши и пауза сбрасывают удержание.
-  app.handleHorizontalKey(1, now + 3000);
-  assert.equal(game.active.x, 1);
-  app.onKey('char', 'p');
+  // В паузе и меню матча события KeyHost игнорируются.
+  press(app, 'char', 'p');
   assert.equal(app.gameState, 'paused');
-  assert.equal(app.moveHold.dir, 0);
-
-  // Через onKey: при доступном KeyHost первое нажатие двигает сразу,
-  // повторное событие ОС игнорируется, отпускание останавливает автоповтор.
-  press(app, 'char', 'p'); // продолжить игру
+  keyState.emit('left_move');
+  assert.equal(game.active.x, 2);
+  press(app, 'char', 'p');
   assert.equal(app.gameState, 'playing');
-  app.settings.repeatDelay = 100;
-  app.moveHold.dir = 0;
+
+  // Изменение настройки из экрана настроек сразу передаётся KeyHost.
+  app.screen = 'settings';
+  app.settingsIndex = 6;
+  app.lastNavAt = 0;
+  press(app, 'left');
+  assert.equal(app.settings.repeatDelay, 160);
+  assert.equal(keyState.delays[keyState.delays.length - 1], 160);
+  app.lastNavAt = 0;
+  press(app, 'enter');
+  assert.equal(app.settings.repeatDelay, 170);
+  assert.equal(keyState.delays[keyState.delays.length - 1], 170);
+
+  // Без KeyHost (процесс недоступен) возвращается прежнее поведение терминала.
+  app.screen = 'game';
+  keyState.available = false;
+  press(app, 'left');
+  assert.equal(game.active.x, 1);
   press(app, 'left');
   assert.equal(game.active.x, 0);
-  const holdNext = app.moveHold.nextRepeatAt;
-  assert.equal(holdNext, app.now + 100);
-  press(app, 'left');
-  assert.equal(game.active.x, 0, 'повтор keydown от ОС не двигает фигуру');
-  app.updateMoveRepeat(holdNext);
-  assert.equal(game.active.x, 0, 'у стены повтор не двигает, но таймер обновляется');
-  assert.equal(app.moveHold.dir, -1);
-  keyState.emit('left_up');
-  assert.equal(app.moveHold.dir, 0);
-
-  // Без KeyHost поведение прежнее: каждое событие ОС двигает фигуру.
-  app.keyState.available = false;
-  press(app, 'left');
-  assert.equal(app.moveHold.dir, 0);
-  game.active.x = 4;
-  press(app, 'left');
-  assert.equal(game.active.x, 3);
-  press(app, 'left');
-  assert.equal(game.active.x, 2);
 });
 
 test('жёсткий сброс пробелом и защита от повторного пробела', () => {

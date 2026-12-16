@@ -28,7 +28,6 @@ const MENU_SETTINGS = 4;
 const MENU_EXIT = 5;
 const SETTINGS_COUNT = 8;
 const SETTINGS_KEYS = ['music', 'sfx', 'volume', 'nickname', 'ghost', 'grid', 'repeatDelay', 'reset'];
-const MOVE_REPEAT_RATE_MS = 50;
 const MP_LOBBY_TTL_MS = 3600;
 const MP_CREATE_FIELDS = 6;
 const MP_LOBBY_NAME_MAX = 24;
@@ -172,13 +171,13 @@ class App {
     this.audio = options.audio || new AudioClient(runtime.getResources());
     this.keyState = options.keyState || null;
     if (this.keyState && typeof this.keyState.on === 'function') {
-      this.keyState.on('left_up', () => this.handleArrowRelease(-1));
-      this.keyState.on('right_up', () => this.handleArrowRelease(1));
-      this.keyState.on('unavailable', () => this.stopMoveHold());
+      this.keyState.on('left_move', () => this.onKeyStateMove(-1));
+      this.keyState.on('right_move', () => this.onKeyStateMove(1));
     }
 
     this.settings = storage.loadSettings();
     this.scores = storage.loadScores();
+    this.syncKeyStateDelay();
 
     this.screen = 'menu';
     this.menuIndex = 0;
@@ -229,7 +228,6 @@ class App {
     this.spaceLastAt = 0;
     this.spaceRepeatActive = false;
     this.spaceHadFirst = false;
-    this.moveHold = { dir: 0, nextRepeatAt: 0 };
 
     this.running = false;
     this.quitting = false;
@@ -284,7 +282,6 @@ class App {
     } catch (error) {
       // ignore
     }
-    this.stopMoveHold();
     if (this.keyState && typeof this.keyState.dispose === 'function') this.keyState.dispose();
     this.shutdownMp();
     this.audio.dispose();
@@ -345,7 +342,6 @@ class App {
         }
       } else if (this.gameState === 'playing' || (this.mpMatch && this.gameState === 'match_menu')) {
         // В сетевом матче игра идёт даже при открытом меню выхода — паузы нет.
-        if (this.gameState === 'playing') this.updateMoveRepeat(now);
         this.game.update(dt);
         this.handleGameEvents(this.game.drainEvents());
         if (this.mpMatch) this.syncMpState();
@@ -389,11 +385,6 @@ class App {
       this.quit(0);
       return;
     }
-    if (name === 'left_up' || name === 'right_up') {
-      this.handleArrowRelease(name === 'left_up' ? -1 : 1);
-      return;
-    }
-    if (name !== 'left' && name !== 'right') this.stopMoveHold();
     this.now = Date.now();
     switch (this.screen) {
       case 'menu':
@@ -544,7 +535,6 @@ class App {
   }
 
   goMenu(menuIndex = 0) {
-    this.stopMoveHold();
     this.shutdownMp();
     this.settingsEditing = false;
     this.settingsEditError = '';
@@ -702,6 +692,7 @@ class App {
   commitSettings() {
     this.settings = storage.saveSettings(this.settings);
     this.difficultyIndex = Math.max(0, DIFFICULTY_ORDER.indexOf(this.settings.difficulty));
+    this.syncKeyStateDelay();
     this.syncAudio();
   }
 
@@ -808,22 +799,23 @@ class App {
     return storage.clampRepeatDelay(this.settings.repeatDelay);
   }
 
-  hasArrowHoldSupport() {
+  syncKeyStateDelay() {
+    if (this.keyState && typeof this.keyState.setRepeatDelay === 'function') {
+      this.keyState.setRepeatDelay(this.getRepeatDelayMs());
+    }
+  }
+
+  hasKeyHost() {
     return Boolean(this.keyState && this.keyState.available);
   }
 
-  handleArrowRelease(dir) {
-    if (this.moveHold && this.moveHold.dir === dir) this.stopMoveHold();
-  }
-
-  stopMoveHold() {
-    if (!this.moveHold) this.moveHold = { dir: 0, nextRepeatAt: 0 };
-    this.moveHold.dir = 0;
-    this.moveHold.nextRepeatAt = 0;
+  onKeyStateMove(dir) {
+    if (this.screen !== 'game' || this.gameState !== 'playing') return;
+    this.moveHorizontal(dir);
   }
 
   moveHorizontal(dir) {
-    if (!this.game || this.gameState !== 'playing') return false;
+    if (!this.game || this.gameState !== 'playing' || this.screen !== 'game') return false;
     const moved = this.game.move(dir);
     if (moved) {
       this.handleGameEvents(this.game.drainEvents());
@@ -832,32 +824,8 @@ class App {
     return moved;
   }
 
-  handleHorizontalKey(dir, now) {
-    if (this.gameState !== 'playing' || !this.game) return;
-    const hold = this.moveHold;
-    // Повторные keydown-события от ОС для уже удерживаемой стрелки игнорируем:
-    // темп и задержку задаёт updateMoveRepeat с настройкой пользователя.
-    if (hold.dir === dir) return;
-    hold.dir = dir;
-    hold.nextRepeatAt = now + this.getRepeatDelayMs();
-    this.moveHorizontal(dir);
-  }
-
-  updateMoveRepeat(now) {
-    const hold = this.moveHold;
-    if (!hold || !hold.dir) return;
-    if (this.screen !== 'game' || this.gameState !== 'playing' || !this.game) {
-      this.stopMoveHold();
-      return;
-    }
-    if (now < hold.nextRepeatAt) return;
-    this.moveHorizontal(hold.dir);
-    hold.nextRepeatAt = now + MOVE_REPEAT_RATE_MS;
-  }
-
   startGame(mode) {
     const difficulty = this.settings.difficulty;
-    this.stopMoveHold();
     this.mpMatch = null;
     this.game = new Game({ mode, difficulty });
     this.screen = 'game';
@@ -897,7 +865,6 @@ class App {
   pauseGame() {
     if (this.mpMatch) return;
     if (!this.game || this.gameState !== 'playing') return;
-    this.stopMoveHold();
     this.gameState = 'paused';
     this.pauseIndex = 0;
     this.playSfx('ui_pause', 0.8);
@@ -982,11 +949,10 @@ class App {
 
     if (name === 'left' || name === 'right') {
       const dir = name === 'left' ? -1 : 1;
-      // Если доступен KeyHost (события отпускания стрелок), задержку и
-      // автоповтор ведёт приложение. Без него сохраняем прежнее поведение
-      // (движение по повторным событиям клавиатуры от ОС).
-      if (this.hasArrowHoldSupport()) this.handleHorizontalKey(dir, this.now);
-      else this.moveHorizontal(dir);
+      // При работающем KeyHost движение и автоповтор приходят событиями
+      // left_move/right_move из его потока — события терминала не дублируем.
+      if (this.hasKeyHost()) return;
+      this.moveHorizontal(dir);
       return;
     }
 
@@ -1087,7 +1053,6 @@ class App {
   finishGame(outcome) {
     const game = this.game;
     if (!game) return;
-    this.stopMoveHold();
     const result = {
       outcome,
       mode: game.mode,
@@ -2082,7 +2047,6 @@ class App {
   // ---------- мультиплеер: матч ----------
 
   startMpMatch(msg) {
-    this.stopMoveHold();
     this.mpChatInput = null;
     this.mpChatScroll = 0;
     const youId = this.mpHost ? 'host' : this.mpLobby ? this.mpLobby.youId : null;
@@ -2175,7 +2139,6 @@ class App {
   finishLocalMpRound(outcome) {
     const match = this.mpMatch;
     if (!match || match.localFinished) return;
-    this.stopMoveHold();
     match.localFinished = true;
     match.localOutcome = outcome === 'win' ? 'win' : 'over';
     this.gameState = 'mp_wait';
@@ -2249,7 +2212,6 @@ class App {
   openMpMenu() {
     if (!this.mpMatch) return;
     if (this.gameState !== 'playing' && this.gameState !== 'mp_wait' && this.gameState !== 'match_menu') return;
-    this.stopMoveHold();
     if (this.gameState !== 'match_menu') this.mpMenuReturnState = this.gameState;
     this.gameState = 'match_menu';
     this.mpMenuIndex = 0;

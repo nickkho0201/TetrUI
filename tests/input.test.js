@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { KeyDecoder } = require('../src/main');
+const { KeyState } = require('../src/keys');
 
 function collect() {
   const events = [];
@@ -92,6 +93,29 @@ test('PageUp / PageDown / Home / End распознаются', () => {
   feed(decoder, '\x1b[H');
   feed(decoder, '\x1b[F');
   assert.deepEqual(events.map((e) => e.name), ['pageup', 'pagedown', 'home', 'end']);
+});
+
+test('KeyState разбирает события KeyHost построчно и склеивает разорванные чанки', () => {
+  const fake = Object.create(KeyState.prototype);
+  fake.buffer = '';
+  const events = [];
+  fake.emit = (name) => events.push(name);
+  fake.onData('left_down\nleft_move\nright_move\nleft_up\nright_');
+  fake.onData('up\n\nleft_move\n');
+  assert.deepEqual(events, ['left_down', 'left_move', 'right_move', 'left_up', 'right_up', 'left_move']);
+});
+
+test('KeyState.setRepeatDelay отправляет команду delay и игнорирует недоступный процесс', () => {
+  const fake = Object.create(KeyState.prototype);
+  const writes = [];
+  fake.proc = { stdin: { writable: true, write: (line) => writes.push(line) } };
+  fake.setRepeatDelay(250);
+  fake.setRepeatDelay('invalid');
+  fake.setRepeatDelay(-10);
+  assert.deepEqual(writes, ['delay 250\n', 'delay 0\n', 'delay 0\n']);
+  fake.proc = null;
+  fake.setRepeatDelay(300);
+  assert.equal(writes.length, 3);
 });
 
 test('неизвестные последовательности игнорируются', () => {
